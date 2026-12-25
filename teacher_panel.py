@@ -2,6 +2,7 @@ import io, re, time, zipfile
 import streamlit as st, pandas as pd
 from PIL import Image
 from supabase import create_client
+import appearance
 
 st.set_page_config(page_title="Khao Kho Teacher Panel", page_icon="🌬️", layout="wide")
 DEFAULTS = {"camp_title":"Khao Kho Explorer Passport","banner_text":"Welcome, explorer!","banner_image":"",
@@ -14,7 +15,7 @@ def db():
 sb = db()
 
 def settings():
-    d = dict(DEFAULTS)
+    d = {**DEFAULTS, **appearance.DEFAULTS}
     for r in sb.table("settings").select("key,value").execute().data:
         d[r["key"]] = r["value"]
     return d
@@ -208,14 +209,12 @@ if is_admin:
                 st.success("Saved. Students see it the next time they open the app."); st.rerun()
         st.caption("Categories are never deleted: untick Active to hide one. Ids stay fixed so stamps are not lost.")
 
-        st.subheader("Look, banners and dashboards")
+        appearance.render(cfg, sb, upload, resized)
+
+        st.subheader("Stamps, album, banner and dashboards")
         with st.form("look"):
-            title = st.text_input("Camp title", cfg["camp_title"])
-            banner = st.text_area("Home banner text", cfg["banner_text"])
-            accent = st.color_picker("Accent color (buttons, progress bar)", cfg["accent"])
             a2 = st.color_picker("Soft color (mission boxes, secondary buttons)", cfg["accent2"] or "#e8f5ec")
             sc = st.color_picker("Stamp color", cfg["stamp_color"] or "#c0392b")
-            rad = st.slider("Roundness of cards and buttons (28 = pill shape)", 0, 28, int(cfg["radius"]))
             img = st.file_uploader("Banner image (optional)", type=["jpg", "jpeg", "png"])
             rm = st.checkbox("Remove current banner image")
             at = st.text_input("Album title", cfg["album_title"])
@@ -230,11 +229,11 @@ if is_admin:
             ch = st.checkbox("Team chart", cfg["dash_chart"])
             tb = st.checkbox("Student table", cfg["dash_table"])
             if st.form_submit_button("Save"):
-                new = {"camp_title": title, "banner_text": banner, "accent": accent, "album_title": at,
+                new = {"album_title": at,
                        "album_outro": ao, "required_stamps": req, "show_leaderboard": lb,
                        "dash_metrics": m, "dash_chart": ch, "dash_table": tb, "stamp_text": stt,
                        "accent2": "" if a2.lower() == "#e8f5ec" else a2,
-                       "stamp_color": "" if sc.lower() == "#c0392b" else sc, "radius": rad}
+                       "stamp_color": "" if sc.lower() == "#c0392b" else sc}
                 if strm: new["stamp_image"] = ""
                 if stimg: new["stamp_image"] = upload(resized(stimg, 300, png=True), "stamp.png", "image/png")
                 if rm: new["banner_image"] = ""
