@@ -1,4 +1,4 @@
-import io, re, time
+import io, re, time, zipfile
 import streamlit as st, pandas as pd
 from PIL import Image
 from supabase import create_client
@@ -6,7 +6,7 @@ from supabase import create_client
 st.set_page_config(page_title="Khao Kho Teacher Panel", page_icon="🌬️", layout="wide")
 DEFAULTS = {"camp_title":"Khao Kho Explorer Passport","banner_text":"Welcome, explorer!","banner_image":"",
             "accent":"#2f8f5b","album_title":"My Khao Kho Album","album_outro":"Thank you for watching!",
-            "required_stamps":6,"show_leaderboard":True,"dash_metrics":True,"dash_chart":True,"dash_table":True,"stamp_text":"KHAO KHO 2026","stamp_image":""}
+            "required_stamps":6,"show_leaderboard":True,"dash_metrics":True,"dash_chart":True,"dash_table":True,"stamp_text":"KHAO KHO 2026","stamp_image":"","accent2":"","stamp_color":"","radius":12}
 
 @st.cache_resource
 def db():
@@ -48,7 +48,7 @@ apw = st.sidebar.text_input("Admin password (optional)", type="password")
 is_admin = bool(apw) and apw == st.secrets.get("ADMIN_PASSWORD", None)
 
 st.title("🌬️ Khao Kho Teacher Panel")
-names = ["✅ Stamp", "📊 Progress", "🧱 Wall moderation"] + (["🛠 Admin"] if is_admin else [])
+names = ["✅ Stamp", "📊 Progress", "🧱 Wall moderation"] + ["🖼 Album gallery"] + (["🛠 Admin"] if is_admin else [])
 tabs = st.tabs(names)
 
 with tabs[0]:
@@ -61,9 +61,16 @@ with tabs[0]:
             s = r[0]
             st.subheader(f"{s['name']}  ·  {s['team'] or '-'}")
             have = {x["item_id"] for x in sb.table("stamps").select("item_id").eq("student_id", s["id"]).execute().data}
+            ents = sb.table("entries").select("item_id,image_path,sentence,created_at").eq("student_id", s["id"]).order("created_at", desc=True).execute().data
+            latest = {}
+            for e in ents: latest.setdefault(e["item_id"], e)
             cols = st.columns(4)
             for i, (k, label) in enumerate(ITEMS.items()):
                 with cols[i % 4]:
+                    e = latest.get(k)
+                    if e:
+                        st.image(sb.storage.from_("wall").get_public_url(e["image_path"]), width=150)
+                        st.caption(e["sentence"] or "(no sentence)")
                     if k in have:
                         st.success(f"✔ {label}")
                         if st.button("Undo", key="u" + k):
@@ -113,8 +120,52 @@ with tabs[2]:
                 sb.table("posts").delete().eq("id", p["id"]).execute(); st.rerun()
     wall()
 
+with tabs[3]:
+    stu = sb.table("students").select("id,name,team,code").order("name").execute().data
+    ents = sb.table("entries").select("student_id,item_id,image_path,sentence,created_at").order("created_at", desc=True).limit(3000).execute().data
+    stp = sb.table("stamps").select("student_id,item_id").execute().data
+    stamped = {(x["student_id"], x["item_id"]) for x in stp}
+    by_id = {x["id"]: x for x in stu}
+    latest = {}
+    for e in ents: latest.setdefault((e["student_id"], e["item_id"]), e)
+    f1, f2, f3, f4 = st.columns(4)
+    team = f1.selectbox("Team", ["All"] + sorted({x["team"] for x in stu if x["team"]}))
+    who = f2.selectbox("Student", ["All"] + [x["name"] for x in stu])
+    cat = f3.selectbox("Mission", ["All"] + list(ITEMS), format_func=lambda k: k if k == "All" else ITEMS[k])
+    only = f4.checkbox("Only stamped")
+    rows = []
+    for (sid, item), e in latest.items():
+        s = by_id.get(sid)
+        if not s: continue
+        if team != "All" and s["team"] != team: continue
+        if who != "All" and s["name"] != who: continue
+        if cat != "All" and item != cat: continue
+        if only and (sid, item) not in stamped: continue
+        rows.append((e, s))
+    rows.sort(key=lambda r: (r[1]["team"], r[1]["name"], r[0]["item_id"]))
+    st.write(f"**{len(rows)} photos**" + (" (showing the first 60)" if len(rows) > 60 else ""))
+    cols = st.columns(4)
+    for i, (e, s) in enumerate(rows[:60]):
+        with cols[i % 4]:
+            st.image(sb.storage.from_("wall").get_public_url(e["image_path"]), use_container_width=True)
+            ok = "✔ " if (s["id"], e["item_id"]) in stamped else ""
+            st.caption(f"{ok}**{s['name']}** · {s['team']} · {ITEMS.get(e['item_id'], e['item_id'])}")
+            st.write(e["sentence"] or "")
+    if rows and st.button("📦 Prepare ZIP of these photos (max 300)"):
+        safe = lambda x: re.sub(r"[^A-Za-z0-9_-]+", "_", x or "x")
+        buf = io.BytesIO(); lines = []
+        with zipfile.ZipFile(buf, "w") as z:
+            for e, s in rows[:300]:
+                try:
+                    z.writestr(f"{safe(s['team'])}/{safe(s['name'])}/{e['item_id']}.jpg", sb.storage.from_("wall").download(e["image_path"]))
+                    lines.append(f"{s['team']} | {s['name']} | {e['item_id']} | {e['sentence']}")
+                except Exception:
+                    pass
+            z.writestr("sentences.txt", "\n".join(lines))
+        st.download_button("⬇ Download ZIP", buf.getvalue(), "khao-kho-photos.zip", "application/zip")
+
 if is_admin:
-    with tabs[3]:
+    with tabs[4]:
         cfg = settings()
         st.subheader("Teams")
         teams = sb.table("teams").select("*").order("sort").order("name").execute().data
@@ -161,7 +212,10 @@ if is_admin:
         with st.form("look"):
             title = st.text_input("Camp title", cfg["camp_title"])
             banner = st.text_area("Home banner text", cfg["banner_text"])
-            accent = st.color_picker("Accent color", cfg["accent"])
+            accent = st.color_picker("Accent color (buttons, progress bar)", cfg["accent"])
+            a2 = st.color_picker("Soft color (mission boxes, secondary buttons)", cfg["accent2"] or "#e8f5ec")
+            sc = st.color_picker("Stamp color", cfg["stamp_color"] or "#c0392b")
+            rad = st.slider("Roundness of cards and buttons (28 = pill shape)", 0, 28, int(cfg["radius"]))
             img = st.file_uploader("Banner image (optional)", type=["jpg", "jpeg", "png"])
             rm = st.checkbox("Remove current banner image")
             at = st.text_input("Album title", cfg["album_title"])
@@ -178,7 +232,9 @@ if is_admin:
             if st.form_submit_button("Save"):
                 new = {"camp_title": title, "banner_text": banner, "accent": accent, "album_title": at,
                        "album_outro": ao, "required_stamps": req, "show_leaderboard": lb,
-                       "dash_metrics": m, "dash_chart": ch, "dash_table": tb, "stamp_text": stt}
+                       "dash_metrics": m, "dash_chart": ch, "dash_table": tb, "stamp_text": stt,
+                       "accent2": "" if a2.lower() == "#e8f5ec" else a2,
+                       "stamp_color": "" if sc.lower() == "#c0392b" else sc, "radius": rad}
                 if strm: new["stamp_image"] = ""
                 if stimg: new["stamp_image"] = upload(resized(stimg, 300, png=True), "stamp.png", "image/png")
                 if rm: new["banner_image"] = ""
