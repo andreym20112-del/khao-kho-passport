@@ -10,7 +10,7 @@ DEFAULTS = {"camp_title":"Khao Kho Explorer Passport","banner_text":"Welcome, ex
 
 @st.cache_resource
 def db():
-    return create_client(st.secrets["SUPABASE_URL"], st.secrets["SUPABASE_SERVICE_KEY"])
+    return create_client(st.secrets["https://mhexuojhaslzxeoigabm.supabase.co"], st.secrets["sb_publishable_wb0cAdrIsEkF40VG6QKmBg_LeR3s3jT"])
 sb = db()
 
 def settings():
